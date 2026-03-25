@@ -1,0 +1,12 @@
+kind: Workflow
+metadata:
+  name: build-the-world
+
+steps:
+  - step:
+      name: validate
+      run: custom-validate
+      params:
+        strict: true
+        config: release
+        retries: 2
