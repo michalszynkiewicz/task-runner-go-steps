@@ -4,7 +4,7 @@
 
 Runs `go test -v` for a step's source code.
 
-The runner scaffolds a temporary build directory with a generated `go.mod`, copies the `.go` files from `<step-src-dir>`, runs the tests, and cleans up.
+The runner scaffolds a temporary build directory with a generated `go.mod` and `main()`, copies the `.go` files from `<step-src-dir>`, runs the tests, and cleans up.
 
 ```
 $ wasmed-task-runner test ./example/step-src
@@ -18,29 +18,27 @@ PASS
 ok  	step	0.002s
 ```
 
-## `wasmed-task-runner build [-o output.wasm] <step-src-dir>`
+## `wasmed-task-runner build [-o output] <step-src-dir>`
 
-Compiles a step to a WASI WebAssembly module.
+Compiles a step to a native binary.
 
-| Flag | Default                    | Description       |
-|------|----------------------------|-------------------|
-| `-o` | `<dir-basename>.wasm`      | Output file path  |
+| Flag | Default               | Description       |
+|------|-----------------------|-------------------|
+| `-o` | `<dir-basename>`      | Output file path  |
 
 ```
-$ wasmed-task-runner build -o custom-validate.wasm ./example/step-src
-built custom-validate.wasm
+$ wasmed-task-runner build -o custom-validate ./example/step-src
+built custom-validate
 ```
-
-The build uses `GOOS=wasip1 GOARCH=wasm` to target WASI.
 
 ## `wasmed-task-runner run <workflow.yaml>`
 
 Executes a workflow in three phases:
 
-1. **Build** — compiles step-src/ to WASM once
+1. **Build** — compiles step-src/ to a native binary
 2. **Validate** — checks all steps up front before any execution:
    - Step name is present
-   - `run` field points to an existing `.go` file in step-src/
+   - `extension` field points to an existing `.go` file in step-src/
    - Params match the step's schema (types, required fields, no unknown fields)
    - All errors are collected and reported together
 3. **Execute** — runs each step only if validation passed
@@ -71,10 +69,10 @@ build ok
 
 === validating workflow ===
 workflow validation failed:
-  - step "validate": missing required param "retries"
-  - step "validate": param "strict": expected boolean, got string
-  - step "validate": param "config": expected string, got int
+  - step "validate": at '/strict': got string, want boolean
+  - step "validate": at '/config': value must be one of 'debug', 'release'
+  - step "validate": at '/retries': maximum: got 99, want 10
+  - step "validate": at '': additional properties 'unknown_param' not allowed
   - step "deploy": source not found: nonexistent-step.go
-  - step has no name
 error: 5 validation error(s)
 ```

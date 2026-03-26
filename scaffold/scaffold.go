@@ -3,6 +3,7 @@ package scaffold
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -57,6 +58,27 @@ func Setup(stepSrcDir string) (*Result, error) {
 			cleanup()
 			return nil, fmt.Errorf("scaffold: write %s: %w", e.Name(), err)
 		}
+	}
+
+	// Generate main() that wires up stepkit
+	mainGo := `package main
+
+import "wasmed-task-runner/stepkit"
+
+func main() { stepkit.Execute(Run) }
+`
+	if err := os.WriteFile(filepath.Join(tmpDir, "zz_stepkit_main.go"), []byte(mainGo), 0644); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("scaffold: write main: %w", err)
+	}
+
+	// Resolve transitive dependencies
+	tidy := exec.Command("go", "mod", "tidy")
+	tidy.Dir = tmpDir
+	tidy.Stderr = os.Stderr
+	if err := tidy.Run(); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("scaffold: go mod tidy: %w", err)
 	}
 
 	return &Result{Dir: tmpDir, Cleanup: cleanup}, nil

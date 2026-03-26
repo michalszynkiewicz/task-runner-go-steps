@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"reflect"
+
+	"github.com/invopop/jsonschema"
 )
 
 // Execute is the entry point for a step. The step author calls this from main()
@@ -38,71 +39,9 @@ func Execute[P any](runFn func(P) error) {
 	}
 }
 
-// Schema returns a JSON-Schema-like map describing the fields of P.
-// P must be a struct.
-func Schema[P any]() map[string]any {
+// Schema returns a JSON Schema for the type P using invopop/jsonschema.
+func Schema[P any]() *jsonschema.Schema {
+	r := &jsonschema.Reflector{}
 	var zero P
-	t := reflect.TypeOf(zero)
-	if t.Kind() == reflect.Ptr {
-		t = t.Elem()
-	}
-	return structSchema(t)
-}
-
-func structSchema(t reflect.Type) map[string]any {
-	props := map[string]any{}
-	required := []string{}
-
-	for i := range t.NumField() {
-		f := t.Field(i)
-		if !f.IsExported() {
-			continue
-		}
-
-		name := f.Tag.Get("json")
-		if name == "" || name == "-" {
-			name = f.Name
-		}
-
-		prop := typeSchema(f.Type)
-
-		if desc := f.Tag.Get("desc"); desc != "" {
-			prop["description"] = desc
-		}
-
-		props[name] = prop
-		required = append(required, name)
-	}
-
-	return map[string]any{
-		"type":       "object",
-		"properties": props,
-		"required":   required,
-	}
-}
-
-func typeSchema(t reflect.Type) map[string]any {
-	switch t.Kind() {
-	case reflect.String:
-		return map[string]any{"type": "string"}
-	case reflect.Bool:
-		return map[string]any{"type": "boolean"}
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return map[string]any{"type": "integer"}
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return map[string]any{"type": "integer"}
-	case reflect.Float32, reflect.Float64:
-		return map[string]any{"type": "number"}
-	case reflect.Slice:
-		return map[string]any{
-			"type":  "array",
-			"items": typeSchema(t.Elem()),
-		}
-	case reflect.Struct:
-		return structSchema(t)
-	case reflect.Ptr:
-		return typeSchema(t.Elem())
-	default:
-		return map[string]any{"type": "string"}
-	}
+	return r.Reflect(zero)
 }

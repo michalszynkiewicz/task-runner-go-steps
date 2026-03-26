@@ -8,8 +8,8 @@ import (
 	"os/exec"
 )
 
-// GetSchema runs the step binary with --schema and returns the parsed schema.
-func GetSchema(binaryPath string) (map[string]any, error) {
+// GetSchema runs the step binary with --schema and returns the raw JSON schema.
+func GetSchema(binaryPath string) ([]byte, error) {
 	cmd := exec.Command(binaryPath, "--schema")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -17,12 +17,7 @@ func GetSchema(binaryPath string) (map[string]any, error) {
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("get schema: %w\n%s", err, stderr.String())
 	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &schema); err != nil {
-		return nil, fmt.Errorf("parse schema: %w", err)
-	}
-	return schema, nil
+	return stdout.Bytes(), nil
 }
 
 // Execute runs the step binary with the given params as JSON on stdin.

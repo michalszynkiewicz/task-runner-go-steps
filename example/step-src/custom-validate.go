@@ -1,15 +1,15 @@
 package main
 
-import (
-	"fmt"
+import "fmt"
 
-	"wasmed-task-runner/stepkit"
-)
-
+// Params defines the inputs for the custom-validate step.
 type Params struct {
-	Strict  bool   `json:"strict" desc:"fail on warnings"`
-	Config  string `json:"config" desc:"build configuration name"`
-	Retries int    `json:"retries" desc:"number of retry attempts"`
+	// Fail on warnings, not just errors.
+	Strict bool `json:"strict"`
+	// Build configuration name.
+	Config string `json:"config" jsonschema:"enum=debug,enum=release"`
+	// Number of retry attempts.
+	Retries int `json:"retries" jsonschema:"minimum=0,maximum=10"`
 }
 
 func Run(p Params) error {
@@ -23,8 +23,4 @@ func Run(p Params) error {
 		return fmt.Errorf("config must not be empty")
 	}
 	return nil
-}
-
-func main() {
-	stepkit.Execute(Run)
 }

@@ -1,8 +1,8 @@
 # wasmed-task-runner
 
-Proof-of-concept task runner that executes custom workflow steps written in Go, compiled to WebAssembly (WASI).
+Proof-of-concept task runner that executes custom workflow steps written in Go.
 
-Step authors write a Go function with typed parameters. The runner uses reflection to introspect the parameter schema at runtime and validates workflow inputs before execution — no separate schema files, no code generation.
+Step authors write a `Params` struct and a `Run` function — nothing else. The runner uses reflection to introspect the parameter schema at runtime and validates workflow inputs before execution. No separate schema files, no code generation, no boilerplate.
 
 ## Quick start
 
@@ -14,10 +14,10 @@ Step authors write a Go function with typed parameters. The runner uses reflecti
 go run ./cmd/wasmed-task-runner test ./example/step-src
 ```
 
-### Build a step to WASM
+### Build a step
 
 ```
-go run ./cmd/wasmed-task-runner build -o custom-validate.wasm ./example/step-src
+go run ./cmd/wasmed-task-runner build -o custom-validate ./example/step-src
 ```
 
 ### Run a workflow
@@ -45,18 +45,26 @@ Invalid params or missing step sources are caught before any step runs.
 ## Example step
 
 ```go
+package main
+
+import "fmt"
+
 type Params struct {
-    Strict  bool   `json:"strict" desc:"fail on warnings"`
-    Config  string `json:"config" desc:"build configuration name"`
+    // Fail on warnings, not just errors.
+    Strict bool `json:"strict"`
+    // Build configuration name.
+    Config string `json:"config" jsonschema:"enum=debug,enum=release"`
+    // Number of retry attempts.
+    Retries int `json:"retries" jsonschema:"minimum=0,maximum=10"`
 }
 
 func Run(p Params) error {
-    // step logic here
+    fmt.Printf("strict=%v config=%s retries=%d\n", p.Strict, p.Config, p.Retries)
     return nil
 }
-
-func main() { stepkit.Execute(Run) }
 ```
+
+That's the entire file. No `main()`, no imports beyond what your logic needs — the runner generates the glue at build time. Descriptions come from Go doc comments, constraints from `jsonschema` tags.
 
 ## Docs
 
@@ -66,5 +74,5 @@ func main() { stepkit.Execute(Run) }
 
 ### Design proposals (not yet implemented)
 
-- [Capabilities](docs/design-capabilities.md) — filesystem, env vars, network access for steps (WASI sandbox permissions)
+- [Capabilities](docs/design-capabilities.md) — filesystem, env vars, network access for steps
 - [Step Inputs/Outputs](docs/design-step-io.md) — typed outputs, cross-step wiring with `${{ steps.X.outputs.Y }}`, up-front type validation

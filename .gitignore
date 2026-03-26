@@ -1,2 +1,2 @@
-*.wasm
 wasmed-task-runner
+.tmp

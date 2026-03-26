@@ -1,72 +1,67 @@
 package runner
 
-import "fmt"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
 
-// ValidateParams checks that the provided params match the schema.
-// This is a basic implementation that checks types and required fields.
-func ValidateParams(schema map[string]any, params map[string]any) []error {
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+// ValidateParams validates the given params against the JSON schema bytes.
+// Returns a list of validation errors, or nil if valid.
+func ValidateParams(schemaJSON []byte, params map[string]any) []error {
+	schema, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemaJSON))
+	if err != nil {
+		return []error{fmt.Errorf("parse schema: %w", err)}
+	}
+
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource("schema.json", schema); err != nil {
+		return []error{fmt.Errorf("add schema resource: %w", err)}
+	}
+
+	compiled, err := compiler.Compile("schema.json")
+	if err != nil {
+		return []error{fmt.Errorf("compile schema: %w", err)}
+	}
+
+	// Convert params through JSON to normalize types (ensures YAML int → JSON number)
+	paramsJSON, err := json.Marshal(params)
+	if err != nil {
+		return []error{fmt.Errorf("marshal params: %w", err)}
+	}
+
+	var normalized any
+	if err := json.Unmarshal(paramsJSON, &normalized); err != nil {
+		return []error{fmt.Errorf("normalize params: %w", err)}
+	}
+
+	err = compiled.Validate(normalized)
+	if err == nil {
+		return nil
+	}
+
+	validationErr, ok := err.(*jsonschema.ValidationError)
+	if !ok {
+		return []error{err}
+	}
+
 	var errs []error
-
-	props, _ := schema["properties"].(map[string]any)
-	required, _ := schema["required"].([]any)
-
-	// Check required fields are present
-	for _, r := range required {
-		name, _ := r.(string)
-		if _, ok := params[name]; !ok {
-			errs = append(errs, fmt.Errorf("missing required param %q", name))
-		}
-	}
-
-	// Check types match
-	for name, val := range params {
-		prop, ok := props[name]
-		if !ok {
-			errs = append(errs, fmt.Errorf("unknown param %q", name))
-			continue
-		}
-		propMap, _ := prop.(map[string]any)
-		expectedType, _ := propMap["type"].(string)
-
-		if err := checkType(name, val, expectedType); err != nil {
-			errs = append(errs, err)
-		}
-	}
-
+	collectErrors(validationErr, &errs)
 	return errs
 }
 
-func checkType(name string, val any, expectedType string) error {
-	switch expectedType {
-	case "string":
-		if _, ok := val.(string); !ok {
-			return fmt.Errorf("param %q: expected string, got %T", name, val)
-		}
-	case "boolean":
-		if _, ok := val.(bool); !ok {
-			return fmt.Errorf("param %q: expected boolean, got %T", name, val)
-		}
-	case "integer":
-		switch val.(type) {
-		case int, int64, float64:
-			// YAML/JSON numbers come as float64; accept them for integer fields
-		default:
-			return fmt.Errorf("param %q: expected integer, got %T", name, val)
-		}
-	case "number":
-		switch val.(type) {
-		case int, int64, float64:
-		default:
-			return fmt.Errorf("param %q: expected number, got %T", name, val)
-		}
-	case "array":
-		if _, ok := val.([]any); !ok {
-			return fmt.Errorf("param %q: expected array, got %T", name, val)
-		}
-	case "object":
-		if _, ok := val.(map[string]any); !ok {
-			return fmt.Errorf("param %q: expected object, got %T", name, val)
-		}
+// collectErrors recursively walks the validation error tree to find leaf errors.
+func collectErrors(ve *jsonschema.ValidationError, errs *[]error) {
+	if len(ve.Causes) == 0 {
+		msg := ve.Error()
+		msg = strings.TrimPrefix(msg, "jsonschema: ")
+		*errs = append(*errs, fmt.Errorf("%s", msg))
+		return
 	}
-	return nil
+	for _, cause := range ve.Causes {
+		collectErrors(cause, errs)
+	}
 }
