@@ -2,78 +2,55 @@
 
 ## Problem
 
-Steps need to produce structured results that downstream steps consume. Currently `Run(p Params) error` returns only success/failure, and stdout is opaque log output.
+Steps need to produce structured results that downstream steps consume. For example, a "discover" step produces a list of files, and a "process" step takes that list as input.
 
 ## Output declaration
 
-Step authors declare an `Output` struct, same as they do for `Params`:
+Step authors declare an `Output` struct alongside `Params`. The `Run` function returns it:
 
 ```go
+package customdiscover
+
+// Params defines the inputs.
 type Params struct {
-    Dir string `json:"dir" desc:"directory to scan"`
+    // Directory to scan.
+    Dir string `json:"dir"`
+    // File extension to match.
+    Extension string `json:"extension"`
 }
 
+// Output defines the results.
 type Output struct {
-    Files []string `json:"files" desc:"discovered file paths"`
-    Count int      `json:"count" desc:"number of files"`
+    // Matched file paths.
+    Files []string `json:"files"`
+    // Number of files found.
+    Count int `json:"count"`
 }
 
 func Run(p Params) (Output, error) {
-    // ...
+    // ... scan directory ...
     return Output{Files: matched, Count: len(matched)}, nil
 }
-
-func main() {
-    stepkit.ExecuteWithOutput[Params, Output](Run)
-}
 ```
 
-The `Run` function signature changes from `func(P) error` to `func(P) (O, error)`. Steps without outputs continue using `stepkit.Execute(Run)`.
+Steps without outputs continue returning just `error`.
 
-## How outputs are returned
+## How outputs flow between steps
 
-**Filesystem-based**: the runner mounts a temp directory at `/stepkit/output` inside the sandbox. After `Run` returns, the stepkit framework writes JSON to `/stepkit/output/result.json`. The runner reads it from the host side.
-
-This keeps stdout clean for logs. The step author never interacts with the output path — they return a typed struct and the framework handles serialization:
-
-```go
-// Inside stepkit.ExecuteWithOutput, after runFn returns:
-outputJSON, _ := json.Marshal(output)
-os.WriteFile("/stepkit/output/result.json", outputJSON, 0644)
-```
-
-## Schema extraction
-
-A new `--output-schema` mode emits the JSON schema of the Output struct:
-
-```
-$ step --output-schema
-{
-  "type": "object",
-  "properties": {
-    "files": { "type": "array", "items": { "type": "string" } },
-    "count": { "type": "integer" }
-  },
-  "required": ["files", "count"]
-}
-```
-
-## Referencing outputs in the workflow
-
-Expression syntax in param values (familiar from GitHub Actions):
+The runner captures each step's `Output` and makes it available to downstream steps via an expression syntax in param values:
 
 ```yaml
 steps:
   - step:
       name: discover
-      run: file-scanner
+      extension: file-scanner
       params:
         dir: src
         extension: .go
 
   - step:
       name: process
-      run: file-processor
+      extension: file-processor
       params:
         files: ${{ steps.discover.outputs.files }}
         count: ${{ steps.discover.outputs.count }}
@@ -82,22 +59,35 @@ steps:
 
 ### Expression resolution
 
-- The runner resolves expressions between steps during execution, maintaining an output store keyed by step name.
+- The runner resolves expressions as steps execute, maintaining an output store keyed by step name.
 - If a param value is **entirely** an expression, the resolved value preserves the original type (array stays an array, int stays an int).
 - If a param mixes text and expressions (`"prefix-${{ steps.X.outputs.Y }}"`), the result is string concatenation.
 
+## How outputs are captured
+
+With the single-binary in-process model, this is straightforward. The dispatcher calls `Run` and receives the `Output` struct directly:
+
+```go
+// In the generated dispatcher
+output, err := customdiscover.Run(params)
+if err != nil {
+    return err
+}
+outputs["discover"] = output
+```
+
+No filesystem tricks, no stdout parsing — just a Go function return.
+
 ## Up-front validation
 
-This is the most valuable part: the runner validates output-to-input compatibility **before any step executes**.
+The runner validates output-to-input compatibility **before any step executes**:
 
-During Phase 2, the runner:
-
-1. Extracts every step's input schema (`--schema`) and output schema (`--output-schema`)
+1. Extracts every step's input and output schemas via reflection
 2. Scans all param values for `${{ steps.X.outputs.Y }}` expressions
 3. For each expression, validates:
    - Source step `X` exists and appears before the current step
-   - Source step `X` has an output field `Y`
-   - Output type of `Y` matches the expected input type
+   - Source step `X` declares an output field `Y`
+   - Output type of `Y` is compatible with the expected input type
 
 Example validation errors:
 
@@ -110,7 +100,7 @@ workflow validation failed:
 
 ## Testing steps with outputs
 
-Test the `Run` function directly — no WASM or framework needed:
+Test the `Run` function directly — standard Go tests:
 
 ```go
 func TestRun(t *testing.T) {
@@ -124,25 +114,19 @@ func TestRun(t *testing.T) {
 }
 ```
 
-## stepkit API surface
+## stepkit API
 
-Four entry points covering the matrix of outputs and capabilities:
+Two variants:
 
 ```go
-// No outputs, no capabilities (existing, unchanged)
-stepkit.Execute[P any](runFn func(P) error)
+// Steps without outputs
+stepkit.Register("step-name", runFn func(P) error)
 
-// With outputs, no capabilities
-stepkit.ExecuteWithOutput[P, O any](runFn func(P) (O, error))
-
-// No outputs, with capabilities
-stepkit.ExecuteWithCaps[P, C any](runFn func(P) error)
-
-// With outputs and capabilities
-stepkit.ExecuteAll[P, O, C any](runFn func(P) (O, error))
+// Steps with outputs
+stepkit.RegisterWithOutput("step-name", runFn func(P) (O, error))
 ```
 
-Each handles `--schema`, `--output-schema`, `--capabilities`, and normal execution mode.
+Both register the step's `Run` function and its schema(s) in the dispatcher's registry.
 
 ## Complete workflow example
 
@@ -151,30 +135,35 @@ kind: Workflow
 metadata:
   name: scan-and-process
 
-allow:
-  fs:
-    - guest_path: /workspace
-      host_path: ./project
-      read_only: true
-
 steps:
   - step:
+      name: get-code
+      builtin: checkout
+      params:
+        repo: github.com/org/app
+
+  - step:
       name: discover
-      run: file-scanner
+      extension: file-scanner
       params:
         dir: src
         extension: .go
 
   - step:
       name: process
-      run: file-processor
+      extension: file-processor
       params:
         files: ${{ steps.discover.outputs.files }}
         count: ${{ steps.discover.outputs.count }}
+
+  - step:
+      name: publish
+      builtin: upload
+      params:
+        path: ./dist
 ```
 
 ## Open questions
 
-- **One WASM module per step vs shared module**: The current runner builds all of `step-src/` into one module. Per-step outputs and capabilities likely need one module per step (or per `run` value). This is the biggest architectural change.
-- **Nested output access**: The design supports flat field access (`outputs.files`). Nested access (`outputs.config.name`) can be added later.
-- **Output size limits**: Filesystem-based output has no inherent limit. A production system should cap it.
+- **Nested output access**: Currently flat field access only (`outputs.files`). Nested access (`outputs.config.name`) can be added later.
+- **Output size**: In-process outputs are Go structs in memory — no inherent limit, but large outputs (e.g., file contents) should use paths rather than inline data.

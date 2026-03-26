@@ -74,5 +74,6 @@ That's the entire file. No `main()`, no imports beyond what your logic needs —
 
 ### Design proposals (not yet implemented)
 
-- [Capabilities](docs/design-capabilities.md) — filesystem, env vars, network access for steps
+- [Architecture: single binary](docs/architecture.md#target-architecture) — built-in + extension steps compiled into one binary, OCI packaging
+- [Capabilities](docs/design-capabilities.md) — native Go libraries (go-github, client-go, cloud SDKs), future sandboxing options
 - [Step Inputs/Outputs](docs/design-step-io.md) — typed outputs, cross-step wiring with `${{ steps.X.outputs.Y }}`, up-front type validation
