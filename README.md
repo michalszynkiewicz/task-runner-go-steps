@@ -1,31 +1,42 @@
-# wasmed-task-runner
+# task-runner
 
 Proof-of-concept task runner that executes custom workflow steps written in Go.
 
-Step authors write a `Params` struct and a `Run` function — nothing else. The runner uses reflection to introspect the parameter schema at runtime and validates workflow inputs before execution. No separate schema files, no code generation, no boilerplate.
+Each step is a standard Go module — with its own `go.mod`, dependencies, and tests. The runner validates workflow params against the step's schema before execution. No magic, no code generation.
 
 ## Quick start
 
 **Prerequisites:** Go 1.21+
 
-### Run step tests
+### Create a new step
 
 ```
-go run ./cmd/wasmed-task-runner test ./example/step-src
+$ go run ./cmd/task-runner init-step ./steps/my-step
+
+created ./steps/my-step/
+  go.mod
+  my-step.go
+  my-step_test.go
+
+add to your workflow.yaml:
+  - step:
+      name: my-step
+      extension: steps/my-step
+      params:
+        name: example
 ```
 
-### Build a step
+### Test a step (standard Go tooling)
 
 ```
-go run ./cmd/wasmed-task-runner build -o custom-validate ./example/step-src
+cd steps/my-step
+go test -v ./...
 ```
 
 ### Run a workflow
 
-The runner builds, validates all steps up front, then executes:
-
 ```
-$ go run ./cmd/wasmed-task-runner run ./example/workflow.yaml
+$ go run ./cmd/task-runner run ./example/workflow.yaml
 === building steps ===
 build ok
 
@@ -40,15 +51,32 @@ checking required files... ok
 === step validate: done ===
 ```
 
-Invalid params or missing step sources are caught before any step runs.
+Invalid params are caught before any step runs.
+
+### Generate a workflow YAML snippet for a step
+
+```
+$ go run ./cmd/task-runner example ./example/steps/custom-validate
+- step:
+    name: custom-validate
+    extension: ./example/steps/custom-validate
+    params:
+      strict: true
+      config: debug
+      retries: 0
+```
 
 ## Example step
 
 ```go
 package main
 
-import "fmt"
+import (
+    "fmt"
+    "task-runner/stepkit"
+)
 
+// Params defines the inputs for this step.
 type Params struct {
     // Fail on warnings, not just errors.
     Strict bool `json:"strict"`
@@ -62,9 +90,11 @@ func Run(p Params) error {
     fmt.Printf("strict=%v config=%s retries=%d\n", p.Strict, p.Config, p.Retries)
     return nil
 }
+
+func main() { stepkit.Execute(Run) }
 ```
 
-That's the entire file. No `main()`, no imports beyond what your logic needs — the runner generates the glue at build time. Descriptions come from Go doc comments, constraints from `jsonschema` tags.
+Each step is a real Go module. Use any Go library, `//go:embed` resources, helper packages in subdirectories — standard Go, nothing special.
 
 ## Docs
 

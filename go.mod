@@ -1,4 +1,4 @@
-module wasmed-task-runner
+module task-runner
 
 go 1.25.6
 

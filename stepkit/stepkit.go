@@ -16,15 +16,23 @@ import (
 //   - --schema: prints JSON schema of P to stdout
 //   - default:  reads JSON params from stdin, deserializes into P, calls runFn
 func Execute[P any](runFn func(P) error) {
-	if len(os.Args) > 1 && os.Args[1] == "--schema" {
-		schema := Schema[P]()
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(schema); err != nil {
-			fmt.Fprintf(os.Stderr, "failed to encode schema: %v\n", err)
-			os.Exit(1)
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--schema":
+			schema := Schema[P]()
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(schema); err != nil {
+				fmt.Fprintf(os.Stderr, "failed to encode schema: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		case "--example":
+			schema := Schema[P]()
+			example := ExampleYAML(schema)
+			fmt.Print(example)
+			return
 		}
-		return
 	}
 
 	var params P

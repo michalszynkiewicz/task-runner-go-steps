@@ -5,7 +5,7 @@ metadata:
 steps:
   - step:
       name: validate
-      extension: custom-validate
+      extension: steps/custom-validate
       params:
         strict: true
         config: release

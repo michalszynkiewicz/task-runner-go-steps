@@ -1,50 +1,17 @@
 # CLI Reference
 
-## `wasmed-task-runner test <step-src-dir>`
-
-Runs `go test -v` for a step's source code.
-
-The runner scaffolds a temporary build directory with a generated `go.mod` and `main()`, copies the `.go` files from `<step-src-dir>`, runs the tests, and cleans up.
-
-```
-$ wasmed-task-runner test ./example/step-src
-=== RUN   TestRun
-running custom-validate step
-  strict=true config="release" retries=3
---- PASS: TestRun (0.00s)
-=== RUN   TestRunFailsOnEmptyConfig
---- PASS: TestRunFailsOnEmptyConfig (0.00s)
-PASS
-ok  	step	0.002s
-```
-
-## `wasmed-task-runner build [-o output] <step-src-dir>`
-
-Compiles a step to a native binary.
-
-| Flag | Default               | Description       |
-|------|-----------------------|-------------------|
-| `-o` | `<dir-basename>`      | Output file path  |
-
-```
-$ wasmed-task-runner build -o custom-validate ./example/step-src
-built custom-validate
-```
-
-## `wasmed-task-runner run <workflow.yaml>`
+## `task-runner run <workflow.yaml>`
 
 Executes a workflow in three phases:
 
-1. **Build** — compiles step-src/ to a native binary
+1. **Build** — compiles each extension step with `go build`
 2. **Validate** — checks all steps up front before any execution:
-   - Step name is present
-   - `extension` field points to an existing `.go` file in step-src/
-   - Params match the step's schema (types, required fields, no unknown fields)
+   - Params match the step's schema (types, required fields, enums, ranges)
    - All errors are collected and reported together
 3. **Execute** — runs each step only if validation passed
 
 ```
-$ wasmed-task-runner run ./example/workflow.yaml
+$ task-runner run ./example/workflow.yaml
 === building steps ===
 build ok
 
@@ -73,6 +40,44 @@ workflow validation failed:
   - step "validate": at '/config': value must be one of 'debug', 'release'
   - step "validate": at '/retries': maximum: got 99, want 10
   - step "validate": at '': additional properties 'unknown_param' not allowed
-  - step "deploy": source not found: nonexistent-step.go
-error: 5 validation error(s)
+error: 4 validation error(s)
 ```
+
+## `task-runner init-step <step-dir>`
+
+Generates a new step with `go.mod`, step source, and test file:
+
+```
+$ task-runner init-step ./steps/my-step
+
+created ./steps/my-step/
+  go.mod
+  my-step.go
+  my-step_test.go
+
+add to your workflow.yaml:
+  - step:
+      name: my-step
+      extension: steps/my-step
+      params:
+        name: example
+```
+
+The generated step is a standard Go module. Use `go test`, `go run`, `go get` — no special tooling.
+
+## `task-runner example <step-dir>`
+
+Prints a ready-to-paste workflow YAML snippet for a step, with example param values derived from the schema:
+
+```
+$ task-runner example ./example/steps/custom-validate
+- step:
+    name: custom-validate
+    extension: ./example/steps/custom-validate
+    params:
+      strict: true
+      config: debug
+      retries: 0
+```
+
+Values come from the schema: first enum value, minimum for numbers, type defaults for booleans/strings.
