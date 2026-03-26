@@ -2,32 +2,15 @@
 
 ## Step structure
 
-Each step is a standard Go module in its own directory:
-
-```
-steps/my-step/
-  go.mod               # Go module with task-runner/stepkit dependency
-  my-step.go           # Params struct + Run function + main()
-  my-step_test.go      # standard Go tests
-  helpers/             # optional: helper packages
-    util.go
-  templates/           # optional: embedded resources
-    report.tmpl
-```
-
-A step needs three things:
+A step is a Go package in a subdirectory of `steps/`. It needs two things:
 
 1. A **Params struct** — defines the parameters the step accepts
 2. A **Run function** — `func Run(p Params) error` containing the step logic
-3. A **main function** — one-liner: `func main() { stepkit.Execute(Run) }`
 
 ```go
-package main
+package customvalidate
 
-import (
-    "fmt"
-    "task-runner/stepkit"
-)
+import "fmt"
 
 // Params defines the inputs for this step.
 type Params struct {
@@ -43,9 +26,9 @@ func Run(p Params) error {
     fmt.Printf("running for %s (verbose=%v, count=%d)\n", p.Name, p.Verbose, p.Count)
     return nil
 }
-
-func main() { stepkit.Execute(Run) }
 ```
+
+That's the entire file. No `main()`, no framework imports — the runner handles all the wiring.
 
 ## Creating a step
 
@@ -55,44 +38,22 @@ The fastest way to start:
 task-runner init-step ./steps/my-step
 ```
 
-This generates `go.mod`, the step `.go` file, and a test file. Then use standard Go tooling:
+This generates the step `.go` file and a test file. Then use standard Go tooling:
 
 ```
-cd steps/my-step
-go test -v ./...       # run tests
-go run . --schema      # inspect the JSON schema
-go run . --example     # see example param values
+go test ./steps/my-step/
 ```
 
-## go.mod and dependencies
+## Using libraries and resources
 
-Each step has its own `go.mod`. During local development, it uses a `replace` directive to point to the local task-runner source:
+Steps are regular Go packages within your project module. You can:
 
-```
-module my-step
+- Import any Go library (add it to your project's `go.mod` with `go get`)
+- Use `//go:embed` for templates, configs, SQL files
+- Create helper sub-packages in subdirectories
+- Use `testdata/` for test fixtures
 
-go 1.25.6
-
-require task-runner v0.0.0
-
-replace task-runner => ../../
-```
-
-When task-runner is published as a Go module, the `replace` directive is removed and the real module coordinates are used:
-
-```
-module my-step
-
-go 1.25.6
-
-require github.com/yourorg/task-runner v1.2.0
-```
-
-Add any other dependencies with standard `go get`:
-
-```
-go get github.com/google/go-github/v60
-```
+Everything works because steps are standard Go — no special build process for the step itself.
 
 ## Struct tags
 
@@ -140,10 +101,10 @@ at '/retries': maximum: got 99, want 10
 
 ## Testing steps
 
-Use standard Go tests — no special tooling:
+Use standard Go tests from the project root:
 
 ```go
-package main
+package customvalidate
 
 import "testing"
 
@@ -156,19 +117,18 @@ func TestRun(t *testing.T) {
 ```
 
 ```
-cd steps/my-step
-go test -v ./...
+go test ./steps/...
 ```
 
 ## Referencing steps from a workflow
 
-The `extension` field is the path to the step directory (relative to the workflow file):
+The `extension` field matches the step's directory name under `steps/`:
 
 ```yaml
 steps:
   - step:
       name: my-step
-      extension: steps/my-step
+      extension: my-step
       params:
         name: hello
         verbose: true

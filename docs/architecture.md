@@ -2,168 +2,119 @@
 
 ## Overview
 
-task-runner is a proof-of-concept task runner that executes custom workflow steps written in Go. The key idea: step authors write a `Params` struct and a `Run` function in a standard Go module, and the runner uses reflection-based schema introspection to validate workflow inputs before execution.
-
-### Current PoC
-
-Each step is a standard Go module with its own `go.mod`. The runner compiles each step with `go build`, extracts the schema, validates params, and executes:
+task-runner executes custom workflow steps written in Go. Step authors write a `Params` struct and a `Run` function as a plain Go package. The runner discovers steps, generates a dispatcher, compiles everything into a single binary, validates params, and executes.
 
 ```
-workflow.yaml ──► runner
-                    │
-                    ├──► go build steps/custom-validate → binary
-                    ├──► binary --schema → JSON schema
-                    ├──► validate YAML params against schema
-                    └──► binary < params.json → execute
+workflow.yaml + steps/ ──► task-runner
+                              │
+                              ├──► discover step packages in steps/
+                              ├──► generate dispatcher main.go (temp)
+                              ├──► go build → single binary
+                              │
+                         single binary
+                              │
+                              ├──► validate all params (in-process reflection)
+                              └──► execute steps (in-process function calls)
 ```
 
-No code generation, no file copying, no scaffold. Steps are real Go programs.
+## How it works
 
-### Target architecture
+1. **Discovery**: The runner scans `steps/` for Go packages that export a `Run` function (using `go/parser`)
+2. **Code generation**: Generates a temp `main.go` that imports all discovered step packages and registers them with `stepkit.Register`
+3. **Compilation**: Runs `go build` to produce a single binary containing the runner + all steps
+4. **Validation**: The compiled binary validates all workflow params against JSON schemas extracted via in-process reflection
+5. **Execution**: Steps execute as direct function calls within the single binary
 
-The runner assembles all steps (built-in + extensions) into a **single binary**:
+This is the same pattern `go test` uses — generate a main, compile, run, clean up.
 
-```
-workflow.yaml ──► code generation ──► dispatcher + go.mod
-                                          │
-                          ┌────────────────┘
-                          ▼
-                    go build → single binary
-                          │
-                          ├──► validate workflow (in-process reflection)
-                          └──► run workflow (in-process function calls)
-```
+## What users write
 
-## Step types
-
-### Built-in steps
-
-Shipped as Go packages inside the runner module:
-
-```
-task-runner/
-  builtins/
-    checkout/checkout.go     # package checkout
-    upload/upload.go         # package upload
-```
-
-Referenced in workflows with `builtin:`:
-
-```yaml
-- step:
-    name: get-code
-    builtin: checkout
-    params:
-      repo: github.com/org/app
-```
-
-### Extension steps
-
-Written by users as standard Go modules:
+A project with custom steps looks like:
 
 ```
 my-project/
+  go.mod               # project module (no task-runner dependency needed)
+  workflow.yaml
   steps/
     custom-validate/
-      go.mod                 # real Go module
-      custom-validate.go     # Params + Run + main
+      custom-validate.go       # package customvalidate: Params + Run
       custom-validate_test.go
-      helpers/               # subdirectories, resources — all just work
+      helpers/                 # subdirectories, resources — all just work
 ```
 
-Referenced in workflows with `extension:` (path relative to workflow file):
+The step is a plain Go package — no `main()`, no framework imports:
 
-```yaml
-- step:
-    name: validate
-    extension: steps/custom-validate
-    params:
-      strict: true
+```go
+package customvalidate
+
+type Params struct { ... }
+func Run(p Params) error { ... }
 ```
 
-### Remote steps (future)
+The runner generates all the glue code. Users never see it.
 
-Third-party steps referenced by Go module coordinates:
+## Standalone binary
 
-```yaml
-- step:
-    name: scan
-    uses: github.com/org/security-scanner@v1.2.0
-    params:
-      target: ./src
+`task-runner build` produces a self-contained binary that runs without Go:
+
+```
+task-runner build -o pipeline workflow.yaml   # build machine (has Go)
+./pipeline run workflow.yaml                  # any machine (no Go needed)
+./pipeline schema custom-validate             # inspect step params
+./pipeline example custom-validate            # generate YAML snippet
 ```
 
-Go modules handles fetching, versioning, and caching.
+The binary can be pushed to an OCI registry for slim CI environments:
+
+```
+oras push ghcr.io/org/pipeline:v1 pipeline:application/octet-stream
+oras pull ghcr.io/org/pipeline:v1
+./pipeline run workflow.yaml
+```
 
 ## Packages
 
 ### `stepkit/`
 
-The framework package that step authors import. Provides:
+The framework library. Provides:
 
-- **`Execute[P](Run)`**: Entry point that handles `--schema`, `--example`, and normal execution modes.
-- **Schema generation**: Uses [invopop/jsonschema](https://github.com/invopop/jsonschema) to generate standard JSON Schema (draft 2020-12). Descriptions from Go doc comments, constraints from `jsonschema` struct tags.
-- **Example generation**: Produces example YAML values from the schema (first enum value, minimums, type defaults).
-
-### `runner/`
-
-- **`runner.go`**: Compiles and executes steps as subprocesses. `GetSchema()` runs the binary with `--schema`. `Execute()` runs it with JSON params on stdin.
-- **`validate.go`**: Validates workflow params against JSON schema using [santhosh-tekuri/jsonschema](https://github.com/santhosh-tekuri/jsonschema) v6. Handles types, required fields, enums, numeric ranges, patterns, and additional property checks.
+- **`Runner` + `Register[P]`**: Step registry with type-safe registration via generics
+- **`Runner.Main`**: CLI entry point for the compiled binary (`run`, `schema`, `example` subcommands)
+- **Schema generation**: Uses [invopop/jsonschema](https://github.com/invopop/jsonschema) for standard JSON Schema (draft 2020-12). Descriptions from Go doc comments, constraints from `jsonschema` struct tags.
+- **Validation**: Uses [santhosh-tekuri/jsonschema](https://github.com/santhosh-tekuri/jsonschema) v6 for param validation (types, enums, ranges, patterns, additional properties).
+- **Example generation**: Produces example YAML values from the schema.
 
 ### `cmd/task-runner/`
 
-CLI entry point with three subcommands:
-- `run` — build, validate, execute a workflow
-- `init-step` — generate a new step (go.mod, source, test)
-- `example` — print a workflow YAML snippet for a step
+The CLI tool. Handles step discovery, code generation, compilation, and running. Commands:
+- `run` — discover + compile + validate + execute
+- `build` — discover + compile to a standalone binary
+- `init-step` — generate a new step package
 
-## Data flow for `run`
+## Step types
 
-```
-Phase 1 — Build
-  For each step:
-    go build in the step's directory → temp binary
+### Extension steps (implemented)
 
-Phase 2 — Validate (all steps, up front)
-  For each step:
-    run binary --schema → extract JSON schema
-    validate YAML params against schema
-  All errors collected and reported together. Stops here if any fail.
+User-written Go packages in the project's `steps/` directory. Discovered automatically by the runner.
 
-Phase 3 — Execute
-  For each step:
-    run binary with params as JSON on stdin → stream output
-```
+### Built-in steps (future)
+
+Shipped as Go packages inside the task-runner module. Would be registered alongside extension steps in the generated dispatcher.
+
+### Remote steps (future)
+
+Third-party steps referenced by Go module coordinates (`github.com/org/step@v1.0.0`). The generated `go.mod` would include them as dependencies.
 
 ## Design decisions
 
-**Why standard Go modules for steps?**
-Each step is a real Go module with its own `go.mod`. This means `go test`, `go get`, `//go:embed`, IDE support, and subdirectory packages all work out of the box. No scaffold, no file copying, no hidden module names.
+**Why plain Go packages for steps?**
+Steps have no framework imports, no `main()`, no `go.mod`. They're pure business logic. This means `go test ./steps/...` works from the project root, IDE support is native, and steps have zero coupling to the runner.
+
+**Why generate a dispatcher?**
+Go is statically compiled — imports must be known at compile time. The runner discovers steps at build time and generates the import/registration code. Same pattern as `go test`.
+
+**Why a single binary?**
+Debugging across subprocesses is painful. A single binary gives native `dlv` support, in-process schema reflection (no subprocess `--schema` call), and simple distribution for CI environments without Go.
 
 **Why reflection for schema?**
-Step authors define parameters as a plain Go struct — the single source of truth for both execution and validation. No separate schema file, no duplication.
-
-**Why `replace` directives during development?**
-Steps depend on `task-runner/stepkit`. During local development, a `replace` directive in the step's `go.mod` points to the local source. Once task-runner is published as a Go module, the `replace` is removed and real module coordinates are used — standard Go module workflow.
-
-**Why built-in + extension separation?**
-Built-ins provide common functionality (checkout, upload, notify) without user setup. Extensions let users add project-specific logic. Both follow the same contract.
-
-## Single binary advantages (target architecture)
-
-- **Debugging**: `dlv exec ./pipeline -- run workflow.yaml` — one debug session across all steps
-- **Distribution**: One binary per platform, easy to package as OCI artifact
-- **Performance**: No subprocess overhead, shared state, connection reuse
-- **Validation**: Schema extraction via in-process reflection — no subprocess call needed
-
-## OCI packaging
-
-The single binary + source can be packaged as a multi-layer OCI artifact:
-
-| Layer | Content |
-|-------|---------|
-| 1 | Pipeline binary (per platform/arch) |
-| 2 | `workflow.yaml` |
-| 3 | Step source (for debugging/audit) |
-
-Uses [ORAS](https://oras.land/) for push/pull to any OCI registry.
+Step authors define parameters as a plain Go struct — the single source of truth for both execution and validation. No separate schema files, no duplication.

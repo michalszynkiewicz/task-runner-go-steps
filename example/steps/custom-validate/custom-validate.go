@@ -1,10 +1,6 @@
-package main
+package customvalidate
 
-import (
-	"fmt"
-
-	"task-runner/stepkit"
-)
+import "fmt"
 
 // Params defines the inputs for the custom-validate step.
 type Params struct {
@@ -28,5 +24,3 @@ func Run(p Params) error {
 	}
 	return nil
 }
-
-func main() { stepkit.Execute(Run) }

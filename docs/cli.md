@@ -2,19 +2,10 @@
 
 ## `task-runner run <workflow.yaml>`
 
-Executes a workflow in three phases:
-
-1. **Build** — compiles each extension step with `go build`
-2. **Validate** — checks all steps up front before any execution:
-   - Params match the step's schema (types, required fields, enums, ranges)
-   - All errors are collected and reported together
-3. **Execute** — runs each step only if validation passed
+Discovers steps, compiles a single binary, validates params, and executes:
 
 ```
-$ task-runner run ./example/workflow.yaml
-=== building steps ===
-build ok
-
+$ task-runner run workflow.yaml
 === validating workflow ===
 validation ok
 
@@ -31,9 +22,6 @@ checking required files... ok
 All errors across all steps are reported at once — no step executes until the entire workflow is valid:
 
 ```
-=== building steps ===
-build ok
-
 === validating workflow ===
 workflow validation failed:
   - step "validate": at '/strict': got string, want boolean
@@ -43,41 +31,50 @@ workflow validation failed:
 error: 4 validation error(s)
 ```
 
+## `task-runner build [-o output] <workflow.yaml>`
+
+Compiles a standalone binary that can run without Go installed:
+
+```
+$ task-runner build -o pipeline workflow.yaml
+built pipeline
+```
+
+The binary includes all steps and the workflow runner. Use it on any machine:
+
+```
+./pipeline run workflow.yaml          # execute the workflow
+./pipeline schema custom-validate     # inspect a step's JSON schema
+./pipeline example custom-validate    # generate a YAML snippet with example values
+```
+
+Default output filename is `pipeline`.
+
 ## `task-runner init-step <step-dir>`
 
-Generates a new step with `go.mod`, step source, and test file:
+Generates a new step package:
 
 ```
 $ task-runner init-step ./steps/my-step
 
 created ./steps/my-step/
-  go.mod
   my-step.go
   my-step_test.go
 
 add to your workflow.yaml:
   - step:
       name: my-step
-      extension: steps/my-step
-      params:
-        name: example
+      extension: my-step
 ```
 
-The generated step is a standard Go module. Use `go test`, `go run`, `go get` — no special tooling.
+The generated step is a plain Go package — test it with `go test ./steps/my-step/`.
 
-## `task-runner example <step-dir>`
+## Compiled binary subcommands
 
-Prints a ready-to-paste workflow YAML snippet for a step, with example param values derived from the schema:
+The binary produced by `task-runner build` (or compiled on-the-fly by `task-runner run`) supports:
 
-```
-$ task-runner example ./example/steps/custom-validate
-- step:
-    name: custom-validate
-    extension: ./example/steps/custom-validate
-    params:
-      strict: true
-      config: debug
-      retries: 0
-```
-
-Values come from the schema: first enum value, minimum for numbers, type defaults for booleans/strings.
+| Command | Description |
+|---------|-------------|
+| `run <workflow.yaml>` | Validate and execute the workflow |
+| `schema <step-name>` | Print the step's JSON Schema |
+| `example <step-name>` | Print a workflow YAML snippet with example param values |

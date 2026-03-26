@@ -2,7 +2,7 @@
 
 Proof-of-concept task runner that executes custom workflow steps written in Go.
 
-Each step is a standard Go module — with its own `go.mod`, dependencies, and tests. The runner validates workflow params against the step's schema before execution. No magic, no code generation.
+Step authors write a `Params` struct and a `Run` function — nothing else. The runner discovers steps, compiles everything into a single binary, validates params against the schema, and executes. Steps are plain Go packages with no framework imports.
 
 ## Quick start
 
@@ -11,35 +11,28 @@ Each step is a standard Go module — with its own `go.mod`, dependencies, and t
 ### Create a new step
 
 ```
-$ go run ./cmd/task-runner init-step ./steps/my-step
+$ task-runner init-step ./steps/my-step
 
 created ./steps/my-step/
-  go.mod
   my-step.go
   my-step_test.go
 
 add to your workflow.yaml:
   - step:
       name: my-step
-      extension: steps/my-step
-      params:
-        name: example
+      extension: my-step
 ```
 
 ### Test a step (standard Go tooling)
 
 ```
-cd steps/my-step
-go test -v ./...
+go test ./steps/...
 ```
 
 ### Run a workflow
 
 ```
-$ go run ./cmd/task-runner run ./example/workflow.yaml
-=== building steps ===
-build ok
-
+$ task-runner run workflow.yaml
 === validating workflow ===
 validation ok
 
@@ -51,30 +44,21 @@ checking required files... ok
 === step validate: done ===
 ```
 
-Invalid params are caught before any step runs.
-
-### Generate a workflow YAML snippet for a step
+### Build a standalone binary (no Go needed to run)
 
 ```
-$ go run ./cmd/task-runner example ./example/steps/custom-validate
-- step:
-    name: custom-validate
-    extension: ./example/steps/custom-validate
-    params:
-      strict: true
-      config: debug
-      retries: 0
+$ task-runner build -o pipeline workflow.yaml
+built pipeline
+
+$ ./pipeline run workflow.yaml
 ```
 
 ## Example step
 
 ```go
-package main
+package customvalidate
 
-import (
-    "fmt"
-    "task-runner/stepkit"
-)
+import "fmt"
 
 // Params defines the inputs for this step.
 type Params struct {
@@ -90,11 +74,9 @@ func Run(p Params) error {
     fmt.Printf("strict=%v config=%s retries=%d\n", p.Strict, p.Config, p.Retries)
     return nil
 }
-
-func main() { stepkit.Execute(Run) }
 ```
 
-Each step is a real Go module. Use any Go library, `//go:embed` resources, helper packages in subdirectories — standard Go, nothing special.
+That's the entire step. No `main()`, no framework imports. It's a plain Go package in the `steps/` directory.
 
 ## Docs
 
@@ -104,6 +86,5 @@ Each step is a real Go module. Use any Go library, `//go:embed` resources, helpe
 
 ### Design proposals (not yet implemented)
 
-- [Architecture: single binary](docs/architecture.md#target-architecture) — built-in + extension steps compiled into one binary, OCI packaging
 - [Capabilities](docs/design-capabilities.md) — native Go libraries (go-github, client-go, cloud SDKs), future sandboxing options
 - [Step Inputs/Outputs](docs/design-step-io.md) — typed outputs, cross-step wiring with `${{ steps.X.outputs.Y }}`, up-front type validation
