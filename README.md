@@ -6,7 +6,13 @@ Step authors write a `Params` struct and a `Run` function — nothing else. The 
 
 ## Quick start
 
-**Prerequisites:** Go 1.21+
+**Prerequisites:** Go 1.25+
+
+### Build task-runner
+
+```
+$ go build -o build/task-runner ./cmd/task-runner/
+```
 
 ### Create a new step
 

@@ -22,5 +22,8 @@ func Run(p Params) error {
 	if p.Config == "" {
 		return fmt.Errorf("config must not be empty")
 	}
+	if !p.Strict {
+		return fmt.Errorf("`strict` must be true, but was false")
+	}
 	return nil
 }

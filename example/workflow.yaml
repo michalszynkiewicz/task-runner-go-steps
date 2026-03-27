@@ -7,6 +7,6 @@ steps:
       name: validate
       extension: custom-validate
       params:
-        strict: true
+        strict: false
         config: release
         retries: 2
