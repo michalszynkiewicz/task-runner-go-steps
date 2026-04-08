@@ -72,6 +72,26 @@ oras pull ghcr.io/org/pipeline:v1
 ./pipeline run workflow.yaml
 ```
 
+## WASM execution mode
+
+In addition to the native single-binary model, steps can be compiled to WebAssembly (WASI) and executed in the [wazero](https://wazero.io/) runtime. This provides sandboxed execution with controlled filesystem and network access.
+
+```
+workflow.yaml + steps/ ──► task-runner wasm-run
+                              │
+                              ├──► discover step packages in steps/
+                              ├──► compile each step: GOOS=wasip1 GOARCH=wasm → .wasm
+                              ├──► extract JSON schemas (native reflection)
+                              ├──► validate all params
+                              │
+                              └──► for each step:
+                                    ├──► instantiate wazero runtime + WASI + host functions
+                                    ├──► pass params via stdin (JSON)
+                                    └──► execute WASM module
+```
+
+Host capabilities (command execution, HTTP, inter-step outputs) are provided via the `hostkit` host module. Steps access them through the `wasmkit` package. See [wasm-steps.md](wasm-steps.md) for details.
+
 ## Packages
 
 ### `stepkit/`
@@ -84,11 +104,23 @@ The framework library. Provides:
 - **Validation**: Uses [santhosh-tekuri/jsonschema](https://github.com/santhosh-tekuri/jsonschema) v6 for param validation (types, enums, ranges, patterns, additional properties).
 - **Example generation**: Produces example YAML values from the schema.
 
+### `wasmkit/`
+
+Guest-side library for WASM steps. Provides Go-friendly APIs for host capabilities:
+
+- **`Exec` / `ExecDir`**: Run commands on the host
+- **`HTTP` / `HTTPGet`**: Make HTTP requests via the host
+- **`SetOutput`**: Emit key-value outputs for downstream steps
+
+Compiles to both `wasip1` (real host calls via `//go:wasmimport`) and native (stubs for testing).
+
 ### `cmd/task-runner/`
 
 The CLI tool. Handles step discovery, code generation, compilation, and running. Commands:
-- `run` — discover + compile + validate + execute
+- `run` — discover + compile + validate + execute (native, single binary)
 - `build` — discover + compile to a standalone binary
+- `wasm-run` — discover + compile to WASM + validate + execute (sandboxed)
+- `wasm-build` — discover + compile steps to `.wasm` files
 - `init-step` — generate a new step package
 
 ## Step types

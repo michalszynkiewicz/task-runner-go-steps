@@ -50,6 +50,52 @@ The binary includes all steps and the workflow runner. Use it on any machine:
 
 Default output filename is `pipeline`.
 
+## `task-runner wasm-run <workflow.yaml>`
+
+Discovers steps, compiles each to WASM (GOOS=wasip1), validates params, and executes in the wazero sandbox:
+
+```
+$ task-runner wasm-run workflow.yaml
+discovered 2 step(s): custom-validate system-info
+compiling custom-validate to wasm...
+compiling system-info to wasm...
+=== validating workflow ===
+validation ok
+
+=== step: validate ===
+running custom-validate step
+  strict=true config="release" retries=2
+checking project structure... ok
+checking required files... ok
+=== step validate: done ===
+
+=== step: sysinfo ===
+system: Linux host 6.19.9 x86_64 GNU/Linux
+hostname: host
+user: ci
+system info collected
+=== step sysinfo: done ===
+```
+
+Steps run in an isolated WASM runtime with:
+- Read-only project filesystem
+- Host-provided capabilities (exec, HTTP, outputs) via the `wasmkit` package
+- Environment variables from the host
+
+## `task-runner wasm-build`
+
+Compiles all discovered steps to `.wasm` files in `build/`:
+
+```
+$ task-runner wasm-build
+discovered 2 step(s): custom-validate system-info
+compiling custom-validate to wasm...
+  -> build/custom-validate.wasm
+compiling system-info to wasm...
+  -> build/system-info.wasm
+wasm build complete
+```
+
 ## `task-runner init-step <step-dir>`
 
 Generates a new step package:

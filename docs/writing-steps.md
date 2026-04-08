@@ -99,6 +99,46 @@ at '/config': value must be one of 'debug', 'release'
 at '/retries': maximum: got 99, want 10
 ```
 
+## Using host capabilities (WASM mode)
+
+When running in WASM mode (`task-runner wasm-run`), steps can use the `wasmkit` package to access host-provided capabilities:
+
+```go
+package mystep
+
+import (
+    "fmt"
+    "task-runner/wasmkit"
+)
+
+type Params struct {
+    Repo string `json:"repo"`
+}
+
+func Run(p Params) error {
+    // Execute a command on the host.
+    result, err := wasmkit.Exec("git", "log", "--oneline", "-5")
+    if err != nil {
+        return err
+    }
+    fmt.Println(result.Stdout)
+
+    // Make an HTTP request.
+    body, err := wasmkit.HTTPGet("https://api.github.com/repos/" + p.Repo)
+    if err != nil {
+        return err
+    }
+    fmt.Println(body)
+
+    // Set an output for downstream steps.
+    return wasmkit.SetOutput("status", "ok")
+}
+```
+
+Steps that import `wasmkit` will only work in WASM mode. Steps without `wasmkit` work in both native and WASM mode.
+
+See [wasm-steps.md](wasm-steps.md) for the full capabilities reference.
+
 ## Testing steps
 
 Use standard Go tests from the project root:

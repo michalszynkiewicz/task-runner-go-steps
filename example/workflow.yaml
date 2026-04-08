@@ -7,6 +7,12 @@ steps:
       name: validate
       extension: custom-validate
       params:
-        strict: false
+        strict: true
         config: release
         retries: 2
+
+  - step:
+      name: sysinfo
+      extension: system-info
+      params:
+        verbose: true
